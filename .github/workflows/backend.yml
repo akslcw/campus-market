@@ -1,0 +1,193 @@
+# Backend CI: Django + DRF in ./api.
+#
+# This is the workflow GitHub actually runs, and the only one it can: GitHub
+# reads ``.github/workflows`` at the repository root and nowhere else, so the
+# scaffold's own ``api/.github/`` was invisible to it. That directory was
+# removed in the stage-12 cleanup along with two other files that could not
+# work (see docs/BACKEND_STAGE12_REPORT.md section 6). The gate its dead
+# ``ci.yml`` recorded - a ``pre-commit`` run - is not carried over: the Lint and
+# Check-formatting steps below run the same ruff the tree is already clean
+# under, and ``api/.pre-commit-config.yaml`` is documented as the optional local
+# equivalent rather than a second, differently-pinned gate.
+#
+# The service versions, ports and commands here are deliberately the same ones
+# the developer runs locally against compose.dev.yml. A CI that exercises a
+# different stack proves nothing about the one being shipped.
+#
+# ``ops/**`` is in the path filters and is linted below: the scripts that
+# provision the dev services, the isolated E2E stack and the acceptance walk are
+# part of the backend's evidence, so they are held to the backend's rules rather
+# than to nothing.
+name: Backend
+
+on:
+  pull_request:
+    paths:
+      - "api/**"
+      - "ops/**"
+      - "compose.dev.yml"
+      - ".github/workflows/backend.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "api/**"
+      - "ops/**"
+      - "compose.dev.yml"
+      - ".github/workflows/backend.yml"
+
+concurrency:
+  group: backend-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: api
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+
+    services:
+      # Same images as compose.dev.yml, digest included - not merely the same
+      # version tags. A tag like ``postgres:18-alpine`` is republished in place
+      # when upstream rebuilds the image, so "the same tag" is not the same
+      # bytes, and CI would start testing a PostgreSQL the developer has never
+      # run. ``ops/check-parity.sh`` asserts this file and compose.dev.yml agree
+      # and runs as a step below, so the two cannot drift apart unnoticed.
+      #
+      # ``env`` is provided here only because GitHub's service containers cannot
+      # read compose.dev.yml.
+      postgres:
+        image: postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+        env:
+          POSTGRES_USER: campus_dev
+          POSTGRES_PASSWORD: campus_dev_pw
+          POSTGRES_DB: campus_market_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U campus_dev -d campus_market_dev"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      valkey:
+        image: valkey/valkey:8-alpine@sha256:d2e18f3410b6f616de1417f570fa55261af2898b9c5b2cfb6781ce2373ea43d1
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+      # Required, not optional: core/tests/test_mail_transport.py asserts real
+      # SMTP delivery. Capturing mail in memory (the suite's default backend)
+      # proves the project asked for a message, not that one can be delivered.
+      mailpit:
+        image: axllent/mailpit:latest@sha256:98b916bd3c8d61f7633a52d3ea2f58d00620cb01ca57ab59edde68c347a95365
+        ports:
+          # Host ports match compose.dev.yml so the test constants apply to both.
+          - 51025:1025
+          - 58025:8025
+
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      # The template's .env is not present in CI; every value comes from here.
+      DJANGO_READ_DOT_ENV_FILE: "False"
+      DATABASE_URL: "postgres://campus_dev:campus_dev_pw@127.0.0.1:5432/campus_market_dev"
+      REDIS_URL: "redis://127.0.0.1:6379/0"
+      REDIS_CACHE_URL: "redis://127.0.0.1:6379/1"
+      TEST_REDIS_CACHE_URL: "redis://127.0.0.1:6379/9"
+      EMAIL_HOST: "127.0.0.1"
+      EMAIL_PORT: "51025"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: "true"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          # Path is relative to the repository root: `defaults.run` does not
+          # apply to action inputs.
+          python-version-file: "api/.python-version"
+
+      - name: Install dependencies
+        # --locked fails if uv.lock disagrees with pyproject.toml, so a
+        # dependency change that was never locked cannot slip through. It is
+        # also what makes the versions below equal to the developer's: nothing
+        # installed here is resolved, it is read out of api/uv.lock.
+        run: uv sync --locked
+
+      - name: Assert CI runs the same stack as the local one
+        # The script locates the repository from its own path, so the api/
+        # working directory every other step runs in does not matter here.
+        run: ../ops/check-parity.sh
+
+      - name: Report the versions actually installed
+        # The lock decides what CI installs; this records what that resolved to,
+        # so a green run is evidence about specific versions rather than a claim
+        # about "the dependencies". Compare it against the same command run
+        # locally (``uv pip list``) when a difference is suspected.
+        run: |
+          uv run python -c "import sys, django, rest_framework; print('python', sys.version.split()[0]); print('django', django.get_version()); print('drf', rest_framework.VERSION)"
+          uv run ruff --version
+          uv run pytest --version
+
+      - name: Wait for the service containers
+        # The health checks above cover Postgres and Valkey; Mailpit has no
+        # shell in its image to run one, so it is polled from here rather than
+        # left to fail inside a test with a confusing message.
+        run: |
+          for attempt in $(seq 1 30); do
+            if (echo > /dev/tcp/127.0.0.1/51025) 2>/dev/null \
+              && (echo > /dev/tcp/127.0.0.1/58025) 2>/dev/null; then
+              echo "Mailpit is accepting connections."
+              exit 0
+            fi
+            echo "waiting for Mailpit (attempt $attempt/30)..."
+            sleep 2
+          done
+          echo "Mailpit did not become ready." >&2
+          exit 1
+
+      - name: Lint
+        # Not "lint what changed": a rule that is only broken in an untouched
+        # file is still broken. Both of these are clean on the current tree,
+        # which is what makes them gates rather than reports.
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Lint and check the formatting of the ops scripts
+        # A second tree with its own config: ruff resolves ops/ruff.toml, which
+        # mirrors the rule selection above. Linted in this job rather than one of
+        # its own so that the scripts producing the backend's evidence are held
+        # to the backend's rules, and so a change to either tree is checked by
+        # the same run.
+        run: |
+          uv run ruff check ../ops/
+          uv run ruff format --check ../ops/
+
+      - name: Django system checks
+        run: uv run python manage.py check
+
+      - name: Fail if model changes are not migrated
+        run: uv run python manage.py makemigrations --check --dry-run
+
+      - name: Apply migrations
+        # Against the real PostgreSQL service, not an in-memory substitute.
+        run: uv run python manage.py migrate --noinput
+
+      - name: pytest
+        # PYTHONHASHSEED is left alone and pytest-randomly is on, so test
+        # ordering varies between runs; a suite that only passes in one order
+        # fails here.
+        run: uv run pytest -q

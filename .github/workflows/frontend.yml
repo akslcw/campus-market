@@ -1,0 +1,58 @@
+# Frontend CI: Vue 3 + Vite in ./web.
+#
+# Gates: typecheck, production build, unit tests. The Playwright suites are
+# deliberately not in this workflow: tests/e2e/real needs the full local dev
+# stack (daphne + PostgreSQL + Valkey + Mailpit at their compose.dev.yml
+# ports), which is heavier than this gate; run them locally per
+# docs/FRONTEND_FIX_REPORT.md.
+name: Frontend
+
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - "tests/e2e/**"
+      - ".github/workflows/frontend.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "web/**"
+      - "tests/e2e/**"
+      - ".github/workflows/frontend.yml"
+
+concurrency:
+  group: frontend-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          # Cache keyed by the lockfile; install below is `npm ci`, so a
+          # dependency change that was never locked fails here.
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Production build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm run test:unit

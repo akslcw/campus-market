@@ -13,6 +13,15 @@
 **/logs/
 *.log
 
+# E2E run state: the per-run context holds this run's operator password and TOTP
+# secret, so it must never be committed. See tests/e2e/real/run-context.ts.
+tests/e2e/real/.runs/
+tests/e2e/real/.current-run.json
+
+# Playwright output (failure screenshots, diagnostics, raw page contexts)
+**/test-results/
+**/playwright-report/
+
 # Editor and OS files
 **/.idea/
 **/.vscode/*

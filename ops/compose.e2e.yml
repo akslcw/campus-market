@@ -1,0 +1,104 @@
+# Isolated dependencies for the real-browser E2E run.
+#
+# Why a third Compose file and not a profile on the dev one
+# ---------------------------------------------------------
+# The E2E run has to be able to *destroy* its environment without thinking about
+# it. A run that shares the development database can only clean up by being
+# careful - by naming exactly the rows it created and hoping the query is right
+# - and "be careful" is not a property a test suite can have. Here the boundary
+# is structural instead: own Compose project name, own named volumes, own ports.
+# `down -v` on this project cannot reach the development data even if the
+# cleanup query were wrong, because it is a different set of volumes.
+#
+# The Django process is not a service here either. It runs locally under
+# `ops/e2e-backend.sh` with DJANGO_SETTINGS_MODULE=config.settings.e2e, on
+# 127.0.0.1:8001, so the E2E backend and the development backend can be up at
+# the same time and neither one shadows the other.
+#
+#   up:    docker compose -f ops/compose.e2e.yml up -d
+#   down:  docker compose -f ops/compose.e2e.yml down       # keeps volumes
+#   wipe:  docker compose -f ops/compose.e2e.yml down -v    # destroys E2E data
+#
+# Prefer `ops/e2e-backend.sh`, which wraps all of this and waits for readiness.
+# Ports (all overridable, all loopback-only):
+#
+#   PostgreSQL     127.0.0.1:55433     (dev uses 55432)
+#   Valkey         127.0.0.1:56380     (dev uses 56379)
+#   Mailpit SMTP   127.0.0.1:51026     (dev uses 51025)
+#   Mailpit UI     127.0.0.1:58026     (dev uses 58025)
+#
+# Image digests are the same ones the dev stack pins, so both environments run
+# the same bytes.
+
+name: campus-market-e2e
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    restart: "no"
+    environment:
+      # Test-only credentials for a database that is created and destroyed by
+      # the E2E run. Reachable from 127.0.0.1 only.
+      POSTGRES_USER: ${CAMPUS_E2E_PG_USER:-campus_e2e}
+      POSTGRES_PASSWORD: ${CAMPUS_E2E_PG_PASSWORD:-campus_e2e_pw}
+      POSTGRES_DB: ${CAMPUS_E2E_PG_DB:-campus_market_e2e}
+      PGDATA: /var/lib/postgresql/18/docker
+    ports:
+      - "127.0.0.1:${CAMPUS_E2E_PG_PORT:-55433}:5432"
+    volumes:
+      - e2e_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -h 127.0.0.1"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  valkey:
+    image: valkey/valkey:8-alpine@sha256:d2e18f3410b6f616de1417f570fa55261af2898b9c5b2cfb6781ce2373ea43d1
+    restart: "no"
+    command:
+      - valkey-server
+      # No persistence at all: this cache exists for the length of a run, and
+      # allauth's rate-limit counters and TOTP replay markers are the only
+      # things in it. Keeping them across runs would be a source of
+      # "works on the second try" flakiness.
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:${CAMPUS_E2E_VALKEY_PORT:-56380}:6379"
+    volumes:
+      - e2e_valkeydata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 3s
+
+  mailpit:
+    image: axllent/mailpit:latest@sha256:98b916bd3c8d61f7633a52d3ea2f58d00620cb01ca57ab59edde68c347a95365
+    restart: "no"
+    environment:
+      # No persistence: a message from an earlier run is not something the next
+      # run should ever be able to read, and the run asserts on mail it just
+      # caused.
+      MP_SMTP_BIND_ADDR: 0.0.0.0:1025
+      MP_WEBROOT: /
+      MP_MAX_MESSAGES: "1000"
+      # Loopback-only listener, no TLS, no SMTP auth: this mailbox captures
+      # test mail and nothing here reaches a real provider.
+    ports:
+      - "127.0.0.1:${CAMPUS_E2E_MAILPIT_SMTP_PORT:-51026}:1025"
+      - "127.0.0.1:${CAMPUS_E2E_MAILPIT_HTTP_PORT:-58026}:8025"
+    volumes:
+      - e2e_mailpitdata:/data
+
+volumes:
+  e2e_pgdata:
+  e2e_valkeydata:
+  e2e_mailpitdata:

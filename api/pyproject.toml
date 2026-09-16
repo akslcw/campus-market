@@ -1,0 +1,243 @@
+[project]
+name = "campus_market_api"
+version = "0.1.0"
+description = "Campus C2C second-hand marketplace backend"
+readme = "README.md"
+license = { text = "Not open source" }
+authors = [
+  { name = "Campus Market", email = "campus-market@localhost" },
+]
+requires-python = "==3.13.*"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = [
+  # ASGI server: daphne is the single supported ASGI server for this project.
+  # gunicorn / uvicorn / uvicorn-worker are deliberately NOT dependencies
+  # (P02 decision: exactly one server/client combination per role).
+  "daphne==4.2.3",
+  "argon2-cffi==25.1.0",
+  "celery==5.6.3",
+  "crispy-bootstrap5==2026.9",
+  # Django 5.2 LTS. The upper bound is explicit because Django 6.x is already
+  # released upstream and an unpinned specifier would silently cross the LTS line.
+  "django>=5.2.17,<5.3",
+  "django-allauth[headless,mfa]==65.19.3",
+  "django-celery-beat==2.9.0",
+  "django-cors-headers==4.9.0",
+  "django-crispy-forms==2.7",
+  "django-environ==0.14.0",
+  "django-filter==26.1",
+  "django-model-utils==5.0.0",
+  "django-redis==7.0.0",
+  "django-unfold==0.105.0",
+  "djangorestframework==3.18.1",
+  "drf-spectacular==0.30.0",
+  "hiredis==3.4.1",
+  "pillow==12.3.0",
+  # psycopg 3 binary wheels: the [c] extra requires a C toolchain at install time.
+  "psycopg[binary]==3.3.5",
+  "redis==8.1.0",
+  "whitenoise==6.12.0",
+  "channels>=4,<5",
+  "channels-redis>=4,<5",
+]
+
+[dependency-groups]
+dev = [
+  "coverage==7.13.4",
+  "django-coverage-plugin==3.2.0",
+  "django-debug-toolbar==6.2.0",
+  "django-extensions==4.1",
+  "django-stubs[compatible-mypy]==5.2.9",
+  "djangorestframework-stubs==3.16.8",
+  "djlint==1.36.4",
+  "factory-boy==3.3.2",
+  "ipdb==0.13.13",
+  "mypy==1.19.1",
+  "pre-commit==4.5.1",
+  "pytest==9.0.2",
+  "pytest-django==4.12.0",
+  "pytest-sugar==1.1.1",
+  "ruff==0.15.4",
+  "sphinx==9.1.0",
+  "sphinx-autobuild==2025.8.25",
+  "watchfiles==1.1.1",
+  "werkzeug[watchdog]==3.1.6",
+]
+
+[tool.ruff]
+# Exclude a variety of commonly ignored directories.
+extend-exclude = [
+  "*/migrations/*.py",
+  "staticfiles/*",
+]
+
+lint.select = [
+  "A",
+  "ASYNC",
+  "B",
+  "BLE",
+  "C4",
+  "C90",
+  "COM",
+  "DJ",
+  "DTZ",
+  "E",
+  "EM",
+  "ERA",
+  "EXE",
+  "F",
+  "FA",
+  "FBT",
+  "FLY",
+  "G",
+  "I",
+  "ICN",
+  "INP",
+  "INT",
+  "ISC",
+  "N",
+  "PD",
+  "PERF",
+  "PGH",
+  "PIE",
+  "PL",
+  "PT",
+  "PTH",
+  "PYI",
+  "Q",
+  "RET",
+  "RSE",
+  "RUF",
+  "S",
+  "SIM",
+  "SLF",
+  "SLOT",
+  "T10",
+  "T20",
+  "TC",
+  "TID",
+  "TRY",
+  "UP",
+  "W",
+  "YTT",
+]
+lint.ignore = [
+  "RUF012", # Mutable class attributes should be annotated with `typing.ClassVar`
+  "S101",   # Use of assert detected https://docs.astral.sh/ruff/rules/assert/
+  "SIM102", # sometimes it's better to nest
+
+  # This rule and ``ruff format`` disagree about the same whitespace, so enabling
+  # both means the linter and the formatter fight and the tree can never satisfy
+  # both. Ruff says so itself, on every format run, and its documentation is
+  # explicit: "If you're using Ruff as a formatter, we recommend disabling this
+  # rule" (https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules). The
+  # formatter is what this project enforces, so the rule goes.
+  "COM812", # Missing trailing comma
+  # of types for comparison.
+  # Deactivated because it can make the code slow:
+  # https://github.com/astral-sh/ruff/issues/7871
+
+  # EM101 / EM102 / EM103 / TRY003 all ask for an exception's message to be
+  # moved out of the ``raise``: into a module-level constant (EM101/EM102/EM103)
+  # or into a dedicated exception subclass (TRY003).
+  #
+  # In this project the message is the contract. ``core/errors.py`` copies
+  # ``exc.detail`` into the response body verbatim, so a domain refusal like
+  # ``ListingIncomplete("A description is required.")`` is user-facing copy, not
+  # a diagnostic: it is shown to the seller who tried to publish. Hoisting it to
+  # a constant at the top of a 700-line module, or minting one exception class
+  # per sentence, separates the text from the branch that decided it and puts it
+  # where nobody reading the branch will look. The half a client actually
+  # branches on - the stable ``code`` - is a separate field and is unaffected by
+  # any of this; see ``_CODE_BY_EXCEPTION`` and ``DomainError``.
+  "EM101",
+  "EM102",
+  "EM103",
+  "TRY003",
+]
+lint.isort.force-single-line = true
+
+[tool.ruff.lint.per-file-ignores]
+# Tests state their expectations inline.
+#
+# PLR2004 wants ``assert response.status_code == 401`` to become
+# ``... == HTTP_401_UNAUTHORIZED``. That moves the expected value away from the
+# assertion that names it, and in the tests whose subject *is* the number
+# (``test_page_size_is_capped_at_100``, the upload byte and pixel caps) it
+# leaves the value in the test's name and nowhere else. All 156 of its findings
+# in this tree are in test files; the package has none.
+#
+# PLC0415 wants every import at module scope. The test modules here import the
+# model, factory or helper inside the test that uses it, which is a deliberate
+# convention in this tree: the import line is part of the test's setup, it keeps
+# a test module's import surface equal to what it actually touches, and a few
+# of them exist precisely because the import has to happen at that moment -
+# ``from django.urls import NoReverseMatch`` sits inside the test asserting a
+# route does *not* resolve. The package's own lazy imports are not covered by
+# this: each of those carries its own ``# noqa`` with its reason.
+"**/tests/**" = ["PLR2004", "PLC0415"]
+
+[tool.pyproject-fmt]
+keep_full_version = true
+
+# ==== pytest ====
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "--ds=config.settings.test --reuse-db --import-mode=importlib"
+python_files = [
+  "tests.py",
+  "test_*.py",
+]
+
+# ==== Coverage ====
+
+[tool.coverage.run]
+include = [ "campus_market_api/**" ]
+omit = [ "*/migrations/*", "*/tests/*" ]
+plugins = [ "django_coverage_plugin" ]
+
+# ==== mypy ====
+
+[tool.mypy]
+python_version = "3.13"
+check_untyped_defs = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+plugins = [
+  "mypy_django_plugin.main",
+  "mypy_drf_plugin.main",
+]
+
+[[tool.mypy.overrides]]
+# Django migrations should not produce any errors:
+module = "*.migrations.*"
+ignore_errors = true
+
+[tool.django-stubs]
+django_settings_module = "config.settings.test"
+
+# ==== djLint ====
+
+[tool.djlint]
+blank_line_after_tag = "load,extends"
+close_void_tags = true
+format_css = true
+format_js = true
+# TODO: remove T002 when fixed https://github.com/djlint/djLint/issues/687
+ignore = "H006,H030,H031,T002"
+include = "H017,H035"
+indent = 2
+max_line_length = 119
+profile = "django"
+
+[tool.djlint.css]
+indent_size = 2
+
+[tool.djlint.js]
+indent_size = 2

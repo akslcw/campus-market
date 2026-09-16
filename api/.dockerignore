@@ -1,0 +1,50 @@
+# Build context hygiene for `api/`.
+#
+# Two entries here are load-bearing rather than tidy:
+#
+#   .venv/   the local virtualenv is hundreds of megabytes; copying it into an
+#            image would both bloat it and shadow the venv the image installs,
+#            so the container would silently run code from the developer's host.
+#   .env     holds real secrets. Without this line they would be copied into the
+#            image layer and would remain readable in the build cache and in any
+#            registry the image is pushed to, even after the file is deleted.
+#
+# Everything else keeps the image reproducible and small. There is no Dockerfile
+# in this tree today (the cookiecutter `compose/` directory was not generated -
+# see docs/BACKEND_LONG_TASK_REPORT.md), so this file is inert until one is
+# added; it is here so that adding one cannot leak `.env` by omission.
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Local virtualenv and tool caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Version control and editor noise
+.git/
+.gitignore
+.gitattributes
+.editorconfig
+.idea/
+.vscode/
+
+# Local data and documentation builds
+db.sqlite3
+private_uploads/
+media/
+staticfiles/
+docs/
+
+# Test and dev scratch
+*.log
+*.pot

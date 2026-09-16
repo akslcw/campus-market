@@ -1,0 +1,200 @@
+# Real-browser E2E CI.
+#
+# This gate proves the SPA flows against the *real* isolated backend stack
+# (ops/e2e-backend.sh: PostgreSQL/Valkey/Mailpit at their e2e ports, daphne on
+# 127.0.0.1:8001), not against the fixture backend. It is deliberately separate
+# from frontend.yml (typecheck/build/unit) and heavier: it needs Docker, uv and
+# a browser.
+#
+# The environment is isolated and loopback-only: it cannot reach the development
+# database, sends no mail, and its teardown deletes only its own run-scoped rows.
+#
+# Three jobs:
+#   * run-context    - the run-context/prefix/TOTP unit-level spec. No backend,
+#                      no browser, seconds. Runs first because everything else
+#                      depends on the run prefix being right.
+#   * real-browser-e2e (Chromium) - the full real-backend suite.
+#   * webkit-smoke   - the same smoke spec on WebKit, which the local host
+#                      cannot run (missing host libraries); the runner image can,
+#                      via `playwright install --with-deps webkit`. If a runner
+#                      cannot provide it, this job fails loudly rather than
+#                      reporting a pass it did not observe.
+#
+# Diagnostics: traces and video are deliberately OFF (they record network
+# bodies, including the `key` in verification mails, which is a login), and
+# failure screenshots are not uploaded either (a raw PNG cannot be shown to be
+# free of credentials). The allowlisted directory `web/test-results/upload/` is
+# what gets uploaded, and it holds one file: redacted diagnostics.json. See
+# tests/e2e/real/redacted-reporter.ts.
+name: E2E
+
+on:
+  pull_request:
+    paths:
+      # The real suite drives the backend over HTTP and is started by ops/:
+      # changes there invalidate this gate just as much as frontend changes do.
+      - "web/**"
+      - "tests/e2e/**"
+      - "api/**"
+      - "ops/**"
+      - ".github/workflows/e2e.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "web/**"
+      - "tests/e2e/**"
+      - "api/**"
+      - "ops/**"
+      - ".github/workflows/e2e.yml"
+
+concurrency:
+  group: e2e-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  run-context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Run run-context spec (no backend, no browser)
+        working-directory: web
+        run: npm run test:e2e:context
+
+  real-browser-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: "true"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: "api/.python-version"
+
+      - name: Install backend deps
+        working-directory: api
+        run: uv sync --locked
+
+      - name: Start isolated E2E backend
+        # Reuses Claude's script (ops/e2e-backend.sh): starts the E2E Compose
+        # stack, migrates, collectstatic, and runs daphne on 127.0.0.1:8001.
+        run: ./ops/e2e-backend.sh start
+
+      - name: Install Playwright (Chromium)
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Run real-browser E2E
+        working-directory: web
+        run: npm run test:e2e:real
+
+      - name: Stop E2E backend
+        if: always()
+        run: ./ops/e2e-backend.sh stop || true
+
+      - name: Upload redacted diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-real-diagnostics
+          # Allowlisted directory only, and it holds exactly one file:
+          # diagnostics.json. Failure screenshots are deliberately NOT uploaded -
+          # a raw PNG cannot be shown to be free of credentials - so the local
+          # screenshot in web/test-results stays on the machine. Never upload
+          # web/test-results itself either: it carries error-context.md (page
+          # HTML snapshots) and, if a future change turns them on, traces.
+          path: web/test-results/upload
+          if-no-files-found: warn
+
+  webkit-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: "true"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: "api/.python-version"
+
+      - name: Install backend deps
+        working-directory: api
+        run: uv sync --locked
+
+      - name: Start isolated E2E backend
+        run: ./ops/e2e-backend.sh start
+
+      - name: Install Playwright (WebKit)
+        # The runner supplies the host libraries WebKit needs; the local Arch
+        # host does not, which is why this evidence can only come from CI.
+        working-directory: web
+        run: npx playwright install --with-deps webkit
+
+      - name: Run WebKit smoke
+        working-directory: web
+        run: >-
+          NODE_PATH=./node_modules npx playwright test
+          -c ../tests/e2e/playwright.crossbrowser.config.ts --project=webkit
+
+      - name: Stop E2E backend
+        if: always()
+        run: ./ops/e2e-backend.sh stop || true
+
+      - name: Upload redacted diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-webkit-diagnostics
+          path: web/test-results/upload
+          if-no-files-found: warn

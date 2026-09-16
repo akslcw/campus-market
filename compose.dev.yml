@@ -1,0 +1,92 @@
+# Development services for the Django backend in api/.
+#
+# Deliberately separate from the legacy deployment bundle in ./compose.yml:
+#   * own Compose project name, so `docker compose -f compose.dev.yml` never
+#     touches (or removes) the legacy MySQL/backend/nginx containers
+#   * own named volumes, so no data is shared with the legacy stack
+#   * non-default host ports, so nothing collides if the legacy stack runs
+#   * every published port is bound to 127.0.0.1 only
+#
+# The Django app itself is NOT a service here: it runs locally via uv
+# (`uv run manage.py runserver` / `uv run daphne`). See docs/BACKEND_LONG_TASK_REPORT.md.
+#
+#   start:  docker compose -f compose.dev.yml up -d
+#   ps:     docker compose -f compose.dev.yml ps
+#   stop:   docker compose -f compose.dev.yml down          # keeps volumes
+#   wipe:   docker compose -f compose.dev.yml down -v       # destroys dev data
+#
+# Image digests are pinned to what was actually pulled on 2026-09-13 so the
+# environment is reproducible; the tag is kept alongside for readability.
+
+name: campus-market-dev
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    restart: unless-stopped
+    environment:
+      # Development-only credentials. Reachable from 127.0.0.1 only.
+      POSTGRES_USER: ${CAMPUS_DEV_PG_USER:-campus_dev}
+      POSTGRES_PASSWORD: ${CAMPUS_DEV_PG_PASSWORD:-campus_dev_pw}
+      POSTGRES_DB: ${CAMPUS_DEV_PG_DB:-campus_market_dev}
+      # PostgreSQL 18 images put PGDATA in a version-specific subdirectory of
+      # /var/lib/postgresql; the volume is mounted on the parent so a future
+      # major-version bump does not orphan the data directory.
+      PGDATA: /var/lib/postgresql/18/docker
+    ports:
+      - "127.0.0.1:${CAMPUS_DEV_PG_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  valkey:
+    image: valkey/valkey:8-alpine@sha256:d2e18f3410b6f616de1417f570fa55261af2898b9c5b2cfb6781ce2373ea43d1
+    restart: unless-stopped
+    command:
+      - valkey-server
+      - --save
+      - "60"
+      - "1"
+      - --appendonly
+      - "no"
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:${CAMPUS_DEV_VALKEY_PORT:-56379}:6379"
+    volumes:
+      - valkeydata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  mailpit:
+    image: axllent/mailpit:latest@sha256:98b916bd3c8d61f7633a52d3ea2f58d00620cb01ca57ab59edde68c347a95365
+    restart: unless-stopped
+    environment:
+      # Persist captured development mail so a restart does not lose the
+      # verification / reset links a developer is mid-way through using.
+      MP_DATABASE: /data/mailpit.db
+      MP_SMTP_BIND_ADDR: 0.0.0.0:1025
+      MP_WEBROOT: /
+      MP_MAX_MESSAGES: "500"
+      # No TLS and no SMTP auth: this listener is bound to loopback and is
+      # for development mail capture only. Production SMTP is configured
+      # separately (config/settings/production.py) and is out of scope here.
+    ports:
+      - "127.0.0.1:${CAMPUS_DEV_MAILPIT_SMTP_PORT:-51025}:1025"
+      - "127.0.0.1:${CAMPUS_DEV_MAILPIT_HTTP_PORT:-58025}:8025"
+    volumes:
+      - mailpitdata:/data
+
+volumes:
+  pgdata:
+  valkeydata:
+  mailpitdata:

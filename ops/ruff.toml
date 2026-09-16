@@ -1,0 +1,99 @@
+# Ruff configuration for the operational scripts in this directory.
+#
+# ``ops/`` sits outside ``api/`` on purpose: it is the repository's tooling (the
+# dev services, the isolated E2E stack, the acceptance walk), not part of the
+# Django package, so it does not belong in ``api/pyproject.toml``'s tree. It is
+# held to the *same* rule selection as the backend - a script that provisions the
+# environment an acceptance review runs against should meet the bar the
+# application does - so the list below is a copy of ``api/pyproject.toml``'s.
+#
+# Ruff resolves the nearest config file, so this one wins for every ``*.py``
+# here. CI lints both trees; keep the two lists in step when either changes.
+
+target-version = "py313"
+line-length = 88
+
+lint.select = [
+  "A",
+  "ASYNC",
+  "B",
+  "BLE",
+  "C4",
+  "C90",
+  "COM",
+  "DJ",
+  "DTZ",
+  "E",
+  "EM",
+  "ERA",
+  "EXE",
+  "F",
+  "FA",
+  "FBT",
+  "FLY",
+  "G",
+  "I",
+  "ICN",
+  "INP",
+  "INT",
+  "ISC",
+  "N",
+  "PD",
+  "PERF",
+  "PGH",
+  "PIE",
+  "PL",
+  "PT",
+  "PTH",
+  "PYI",
+  "Q",
+  "RET",
+  "RSE",
+  "RUF",
+  "S",
+  "SIM",
+  "SLF",
+  "SLOT",
+  "T10",
+  "T20",
+  "TC",
+  "TID",
+  "TRY",
+  "UP",
+  "W",
+  "YTT",
+]
+
+lint.ignore = [
+  # This rule and ``ruff format`` disagree about the same whitespace, so enabling
+  # both means the linter and the formatter fight and the tree can never satisfy
+  # both. Ruff says so itself on every format run, and its documentation is
+  # explicit: "If you're using Ruff as a formatter, we recommend disabling this
+  # rule" (https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules). The
+  # formatter is what this project enforces, so the rule goes. Same entry, same
+  # reason, as ``api/pyproject.toml``.
+  "COM812", # Missing trailing comma
+]
+
+[lint.per-file-ignores]
+# The acceptance walk reports to a human and asserts against HTTP.
+#
+# T201 wants ``print`` replaced by a logger. This file's entire product *is* its
+# stdout: a reviewer reads the pass/fail lines, and ``finish`` prints the exact
+# cleanup commands for the data the run left behind. Routing that through a
+# logger would add configuration for a script nobody imports.
+#
+# PLR2004 wants ``status_code == 201`` to become ``== HTTP_201_CREATED``. The
+# numbers here are the statuses the contract names, and they sit next to the
+# sentence that says what they mean ("a real PNG is accepted (201)"); moving the
+# value into a constant separates the expectation from the claim it belongs to.
+# This is the same trade ``api/pyproject.toml`` already makes for its tests, for
+# the same reason.
+#
+# FBT001 wants the ``ok`` argument of ``check``/``fatal`` to be keyword-only. The
+# rule exists because ``frobnicate(True)`` at a call site does not say what the
+# boolean means - but no call site here passes a literal: all 42 pass a
+# comparison, e.g. ``check("anonymous browsing is 200", browse.status_code ==
+# 200)``, where the meaning is the expression itself. Making it keyword-only
+# would rewrite all 42 sites to buy nothing.
+"acceptance_e2e.py" = ["T201", "PLR2004", "FBT001"]
