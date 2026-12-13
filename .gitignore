@@ -4,6 +4,7 @@
 
 # Dependencies and build cache
 **/node_modules/
+**/dist/
 **/target/
 **/.gradle/
 **/.mvn/wrapper/maven-wrapper.jar

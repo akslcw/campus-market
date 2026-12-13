@@ -1,218 +1,92 @@
-# 校园二手交易平台部署包
+# Campus Market · 校园二手交易平台
 
-这是一个可直接演示和部署的整仓库版本，包含后端、用户端前端、管理端前端三部分，适合直接上传到 GitHub 后给老师、评审或同学查看和运行。
+[![CI](https://github.com/akslcw/campus-market/actions/workflows/ci.yml/badge.svg)](https://github.com/akslcw/campus-market/actions/workflows/ci.yml)
 
-## 包含内容
+全栈校园二手交易平台，包含用户端 Web、管理后台、Spring Boot 3 API 服务，以及基于 DeepSeek 的商品内容审核与文案优化能力，支持 Docker Compose 多阶段构建一键部署。
 
-- `campus-market-server`：Spring Boot 3 后端
-- `campus-market-web`：Vue 3 用户端
-- `campus-market-admin`：Vue 3 管理端
-- `compose.yml`：一键启动 MySQL、后端和 Nginx
-- `.env.example`：部署时需要填写的环境变量模板
+## 架构概览
 
-这个仓库已经提交了两个前端的 `dist` 产物，所以第一次演示不需要先单独构建前端。
+```text
+Browser
+  ├── /        ──► Nginx ──► campus-market-web (Vue 3 + Element Plus)
+  ├── /admin   ──► Nginx ──► campus-market-admin (Vue 3 + PureAdmin)
+  └── /api     ──► Nginx ──► campus-market-server (Spring Boot 3 + Sa-Token)
+                                  ├── MySQL 8 (业务数据)
+                                  ├── Local Volume (图片上传)
+                                  └── DeepSeek API (内容审核 / 文案优化，可降级)
+```
 
-## 技术栈
+## 核心功能
 
-- Java 17
-- Spring Boot 3.5
-- MyBatis-Plus
-- Sa-Token JWT
-- MySQL 8
-- Vue 3 + Vite
-- Element Plus
-- Docker Compose
-- Nginx
+- **用户端（`campus-market-web`）**：商品浏览、分类筛选、关键词搜索、商品发布与多图上传、个人在售/已售管理、AI 辅助优化商品描述。
+- **管理端（`campus-market-admin`）**：基于 Sa-Token JWT 的角色鉴权、商品人工审核、分类管理、用户状态管理。
+- **服务端（`campus-market-server`）**：Spring Boot 3.5 + MyBatis-Plus + SpringDoc OpenAPI；接入 DeepSeek 内容合规检查与文案优化，未配置 Key 或上游超时时优雅降级。
 
 ## 目录结构
 
 ```text
-campus_deploy/
-├─ campus-market-server/   # 后端服务
-├─ campus-market-web/      # 用户端前端
-├─ campus-market-admin/    # 管理端前端
-├─ compose.yml             # 根目录统一部署入口
-├─ .env.example            # 环境变量示例
-└─ README.md
+campus-market/
+├─ campus-market-server/   # Spring Boot 3 后端 + SQL 初始化 + Docker 配置
+├─ campus-market-web/      # Vue 3 + Vite 用户端
+├─ campus-market-admin/    # Vue 3 + Vite 管理端
+├─ compose.yml             # MySQL + Backend + Multi-stage Nginx 编排
+├─ .env.example            # 环境变量模板
+└─ .github/workflows/      # 后端单测、前端构建与测试 CI
 ```
 
 ## 快速启动
 
-### 1. 克隆仓库
+### 1. 配置环境变量
 
-```powershell
-git clone <https://github.com/akslcw/campus-market>
-cd campus_deploy
+```bash
+cp .env.example .env
 ```
 
-### 2. 复制环境变量模板
+按需填写 `.env`：
 
-```powershell
-Copy-Item .env.example .env
-```
+| 变量 | 说明 |
+| --- | --- |
+| `MYSQL_ROOT_PASSWORD` | MySQL root 密码 |
+| `JWT_SECRET_KEY` | Sa-Token JWT 签名密钥（建议使用长随机字符串） |
+| `ADMIN_USERNAME` | 启动时自动初始化的管理员用户名（默认 `admin`） |
+| `ADMIN_INITIAL_PASSWORD` | 管理员初始密码（首次启动生效；留空则跳过初始化） |
+| `DEEPSEEK_API_KEY` | DeepSeek API Key（可选，留空时仅关闭 AI 审核与优化能力） |
+| `HTTP_PORT` | Nginx 对外端口（默认 `80`） |
 
-### 3. 编辑 `.env`
+### 2. 启动服务
 
-```env
-MYSQL_ROOT_PASSWORD=replace-with-a-strong-password
-DEEPSEEK_API_KEY=sk-replace-with-your-key
-JWT_SECRET_KEY=replace-with-a-long-random-secret
-HTTP_PORT=80
-```
+Nginx 镜像采用多阶段 Docker 构建，会在构建期自动编译 `campus-market-web` 与 `campus-market-admin`，无需预先在宿主机构建前端产物：
 
-字段说明：
-
-- `MYSQL_ROOT_PASSWORD`：MySQL root 密码
-- `DEEPSEEK_API_KEY`：AI 审核能力使用的 DeepSeek API Key；没有也能启动，但相关 AI 功能不可用
-- `JWT_SECRET_KEY`：登录令牌签名密钥，建议改成足够长的随机字符串
-- `HTTP_PORT`：对外暴露的 HTTP 端口，默认是 `80`
-
-### 4. 启动服务
-
-```powershell
+```bash
 docker compose up -d --build
 ```
 
-### 5. 查看状态
+### 3. 访问入口
 
-```powershell
-docker compose ps
-docker compose logs -f
-```
+假设 `HTTP_PORT=80`：
 
-## 访问地址
+- 用户端：`http://localhost/`
+- 管理端：`http://localhost/admin`
+- OpenAPI 文档：`http://localhost/swagger-ui.html` / `http://localhost/v3/api-docs`
 
-假设服务器 IP 为 `127.0.0.1`，且 `HTTP_PORT=80`：
+## 本地开发与测试
 
-- 用户端：`http://127.0.0.1/`
-- 管理端：`http://127.0.0.1/admin`
-- Swagger：`http://127.0.0.1/swagger-ui.html`
-- OpenAPI：`http://127.0.0.1/v3/api-docs`
-
-如果你把 `HTTP_PORT` 改成了 `8088`，则地址需要写成：
-
-- `http://127.0.0.1:8088/`
-- `http://127.0.0.1:8088/admin`
-
-## 默认演示账号
-
-- 管理员：`admin / admin123`
-
-普通用户可在用户端自行注册。
-
-## 服务说明
-
-`compose.yml` 会启动 3 个长期运行的容器：
-
-- `mysql`：数据库，初始化脚本为 `campus-market-server/sql/init-clean.sql`
-- `backend`：Spring Boot API 服务，内部端口 `8080`
-- `nginx`：托管用户端和管理端静态资源，并反向代理 `/api`、`/static`、`/swagger-ui.html`
-
-持久化数据：
-
-- `mysql_data`：数据库文件
-- `upload_data`：用户上传图片
-
-## 本地开发
-
-如果你想分别开发三个子项目，而不是直接跑部署包：
-
-### 后端
-
-```powershell
+```bash
+# 后端单元测试
 cd campus-market-server
-.\mvnw.cmd spring-boot:run
-```
+./mvnw test -Dtest='!MarketApplicationTests'
 
-### 用户端
-
-```powershell
+# 用户端构建
 cd campus-market-web
-npm install
-npm run dev
-```
+npm ci && npm run build
 
-默认开发地址：`http://localhost:8888`
-
-### 管理端
-
-```powershell
+# 管理端测试与构建
 cd campus-market-admin
-corepack enable
-pnpm install
-pnpm dev
+pnpm install --frozen-lockfile && pnpm test && pnpm run build
 ```
 
-默认开发地址：`http://localhost:8848`
+## 技术栈
 
-两个前端开发模式都会把 `/api` 和 `/static` 代理到本地 `http://localhost:8080`。
-
-## 重新构建前端
-
-如果你改了前端源码，需要重新生成 `dist` 后再重新构建 Docker 镜像。
-
-### 用户端
-
-```powershell
-cd campus-market-web
-npm install
-npm run build
-```
-
-### 管理端
-
-```powershell
-cd campus-market-admin
-corepack enable
-pnpm install
-pnpm build
-```
-
-然后回到仓库根目录重新部署：
-
-```powershell
-cd ..
-docker compose up -d --build
-```
-
-如果你当前就在根目录下的子目录中，请回到本仓库根目录再执行上面的命令。
-
-## 常用运维命令
-
-查看状态：
-
-```powershell
-docker compose ps
-```
-
-查看日志：
-
-```powershell
-docker compose logs -f
-```
-
-重启服务：
-
-```powershell
-docker compose restart
-```
-
-停止服务：
-
-```powershell
-docker compose down
-```
-
-停止并清空数据库、上传文件等卷数据：
-
-```powershell
-docker compose down -v
-```
-
-## 更多说明
-
-各子项目的详细开发说明见：
-
-- [campus-market-server/README.md](./campus-market-server/README.md)
-- [campus-market-web/README.md](./campus-market-web/README.md)
-- [campus-market-admin/README.md](./campus-market-admin/README.md)
+- **Backend**：Java 17 · Spring Boot 3.5 · MyBatis-Plus · Sa-Token JWT · SpringDoc OpenAPI
+- **Frontend**：Vue 3 · TypeScript · Vite · Pinia · Element Plus
+- **Infrastructure**：MySQL 8 · Nginx · Docker Compose · GitHub Actions

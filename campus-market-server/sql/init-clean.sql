@@ -24,7 +24,7 @@ CREATE TABLE user (
     UNIQUE KEY uk_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
 
-INSERT INTO user (username, password, nickname, role) VALUES ('admin', '$2a$10$7JB720yubVSZvUI0rEqK/.VqGOZTH.ulu33dHOiBE8ByOhJIrdAu2', '系统管理员', 'ADMIN');
+-- 管理员账号由后端启动时根据环境变量 ADMIN_USERNAME / ADMIN_INITIAL_PASSWORD 自动初始化
 
 CREATE TABLE category (
     id           INT          NOT NULL AUTO_INCREMENT COMMENT '主键',

@@ -35,6 +35,13 @@ deepseek:
   model: ${DEEPSEEK_MODEL:deepseek-v4-pro}
   timeout: ${DEEPSEEK_TIMEOUT:30000}
 
+# 管理员启动初始化（通过环境变量注入，未设置 ADMIN_INITIAL_PASSWORD 时跳过）
+admin:
+  bootstrap:
+    username: ${ADMIN_USERNAME:admin}
+    initial-password: ${ADMIN_INITIAL_PASSWORD:}
+    nickname: ${ADMIN_NICKNAME:系统管理员}
+
 # 图片上传本地存储（Nginx 静态资源映射）
 upload:
   path: ${UPLOAD_PATH:./upload}
