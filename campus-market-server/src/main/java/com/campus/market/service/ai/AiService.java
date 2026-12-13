@@ -17,6 +17,7 @@ public class AiService {
 
     private final DeepSeekClient deepSeekClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ModerationRuleEngine ruleEngine = new ModerationRuleEngine();
 
     /** 描述一键优化：失败时明确返回 AI 服务错误，避免前端误报成功。 */
     public String optimizeDescription(String title, String rawDescription) {
@@ -42,12 +43,22 @@ public class AiService {
     }
 
     /**
-     * 违规内容检测：失败时降级放行（violation=false），交由管理员人工审核兜底。
+     * 双层违规内容检测：
+     * 1. 先经确定性规则预筛（零 LLM 耗时/成本，上游宕机时仍生效）；
+     * 2. 未命中规则再调用 DeepSeek 语义审核；
+     * 3. 上游失败时降级放行（reviewCompleted=false），交由管理员人工审核兜底。
      */
     public ContentCheckVO checkContent(String title, String description) {
         if ((title == null || title.isBlank()) && (description == null ||
                 description.isBlank())) {
             return ContentCheckVO.pass();
+        }
+        var ruleHit = ruleEngine.preCheck(title, description);
+        if (ruleHit.isPresent()) {
+            ContentCheckVO blocked = ruleHit.get();
+            log.info("[规则预筛] 命中拦截 | category={} reason={}",
+                    blocked.getCategory(), blocked.getReason());
+            return blocked;
         }
         long start = System.currentTimeMillis();
         try {

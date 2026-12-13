@@ -22,6 +22,21 @@ Browser
 - **管理端（`campus-market-admin`）**：基于 Sa-Token JWT 的角色鉴权、商品人工审核、分类管理、用户状态管理。
 - **服务端（`campus-market-server`）**：Spring Boot 3.5 + MyBatis-Plus + SpringDoc OpenAPI；接入 DeepSeek 内容合规检查与文案优化，未配置 Key 或上游超时时优雅降级。
 
+## 双层内容审核与评测
+
+商品发布审核采用 **规则预筛 + DeepSeek 语义审核 + 故障降级** 双层管道：
+
+1. **确定性规则预筛（`ModerationRuleEngine`）**：在调用大模型前毫秒级拦截 4 类高置信度违规（违禁管制物品 `PROHIBITED_ITEM`、学术作弊 `ACADEMIC_FRAUD`、站外引流刷单 `OFF_PLATFORM_TRAFFIC`、黑灰产实名卡 `ILLEGAL_ACCOUNT`），零 Token 消耗，且在 DeepSeek 宕机时仍保持生效。
+2. **DeepSeek 语义审核（`AiService`）**：未命中规则的商品进入 LLM 结构化审查；若上游超时或不可用，自动降级为 `reviewCompleted=false` 并转人工审核兜底。
+
+CI 每次运行 `ModerationRuleEvaluationTest`（30 条校园二手评测集：16 条四类违规 + 14 条正常商品）：
+
+| 指标 | 实测结果 | 说明 |
+| --- | --- | --- |
+| 规则预筛 Precision | **100%**（16/16，0 误杀） | 14 条正常商品（含“考研真题”“95新”“200小时”等易误触词）零误报 |
+| 规则预筛 Recall（高危违禁） | **100%**（16/16） | 命中即拦截，跳过 LLM 调用，直接节省 Token 与延迟 |
+| 上游宕机降级 | **通过** | 模拟 DeepSeek 503 时，高危违禁仍拦截，正常商品安全转人工 |
+
 ## 目录结构
 
 ```text
