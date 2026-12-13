@@ -8,7 +8,7 @@ RUN npm run build
 FROM node:22-alpine AS admin-builder
 WORKDIR /app/admin
 RUN corepack enable
-COPY campus-market-admin/package.json campus-market-admin/pnpm-lock.yaml ./
+COPY campus-market-admin/package.json campus-market-admin/pnpm-lock.yaml campus-market-admin/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY campus-market-admin/ ./
 RUN pnpm run build
